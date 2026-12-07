@@ -278,3 +278,29 @@ export function parseMoves(text) {
   }
   return out;
 }
+
+/** The inverse state of a cubie state: applying it to the state gives the solved cube. */
+export function invert(c) {
+  const cp = new Array(8);
+  const co = new Array(8);
+  const ep = new Array(12);
+  const eo = new Array(12);
+  for (let i = 0; i < 8; i++) {
+    cp[c.cp[i]] = i;
+    co[c.cp[i]] = (3 - c.co[i]) % 3;
+  }
+  for (let i = 0; i < 12; i++) {
+    ep[c.ep[i]] = i;
+    eo[c.ep[i]] = c.eo[i];
+  }
+  return { cp, co, ep, eo };
+}
+
+/** The inverse of a move list: reversed order, each move inverted. */
+export function invertMoves(moves) {
+  return moves.slice().reverse().map((m) => {
+    const f = (m / 3) | 0;
+    const p = m % 3;
+    return f * 3 + (p === 0 ? 2 : p === 2 ? 0 : 1);
+  });
+}

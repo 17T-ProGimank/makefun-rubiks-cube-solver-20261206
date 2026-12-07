@@ -27,12 +27,12 @@
 // (each half is 1320 values, so the merge table is 336 by 336: inside H each half
 // stays under 336, since its three edges sit in the eight top/bottom slots).
 //
-// Speed notes (this round's change vs the prior round): the hot loops hoist every
-// table reference and every coordinate*18 offset out of the per-child loop, and the
-// pruning test short-circuits (max(a, b) > togo is a > togo || b > togo, so the
-// second table is often never read). Nothing about the search order or the tables
-// changed, so the answers are the same family of solutions, reached with fewer
-// cycles per node.
+// Speed notes: the hot loops hoist every table reference and every coordinate*18
+// offset out of the per-child loop, and the pruning test short-circuits (max(a, b, c)
+// > togo is a > togo || b > togo || c > togo, so the later tables are often never
+// read). Phase 1 prunes on three pairwise tables at once — twist x slice-set,
+// flip x slice-set, and twist x flip — so the search sees the orientation
+// interaction the slice-coupled tables miss and reaches deeper on the same nodes.
 
 import { TURNS, fromFacelets, moveName } from './cube.mjs';
 
@@ -325,6 +325,36 @@ const ALL_MOVES = Array.from({ length: 18 }, (_, m) => m);
 // Phase 2's moves: quarter turns of U and D, half turns of the rest.
 const P2_MOVES = [0, 1, 2, 4, 7, 9, 10, 11, 13, 16];
 
+// The (twist, flip) pruning table, by its own BFS: dist[tw * 2048 + fl] is the
+// fewest moves taking that orientation pair to (0, 0). One pass over the table.
+function buildPTF() {
+  const size = N_TWIST * N_FLIP;
+  const dist = new Uint8Array(size).fill(255);
+  const queue = new Int32Array(size);
+  let head = 0;
+  let tail = 0;
+  dist[0] = 0;
+  queue[tail++] = 0;
+  const TW = T.twist;
+  const FL = T.flip;
+  while (head < tail) {
+    const i = queue[head++];
+    const d = dist[i];
+    const tw = (i / N_FLIP) | 0;
+    const fl = i % N_FLIP;
+    const tw18 = tw * 18;
+    const fl18 = fl * 18;
+    for (let m = 0; m < 18; m++) {
+      const j = TW[tw18 + m] * N_FLIP + FL[fl18 + m];
+      if (dist[j] === 255) {
+        dist[j] = d + 1;
+        queue[tail++] = j;
+      }
+    }
+  }
+  return dist;
+}
+
 function buildPruneTables() {
   T.pTS = buildPrune(N_TWIST * N_SLICE_SET, HOME_SET, {
     moves: ALL_MOVES,
@@ -334,6 +364,13 @@ function buildPruneTables() {
     moves: ALL_MOVES,
     fn: (i, m) => T.flip[((i / N_SLICE_SET) | 0) * 18 + m] * N_SLICE_SET + T.sliceSet[(i % N_SLICE_SET) * 18 + m],
   });
+  // The third pairwise combination: the exact distance in (twist, flip) space.
+  // Together max(pTS, pFS, pTF) bounds the phase-1 distance from three sides, and
+  // the twist/flip interaction is one the slice-coupled tables cannot see. The
+  // table is 2187 x 2048 states; its BFS is written out by hand (rather than
+  // through the generic builder) so each state's twist/flip split is computed
+  // once, not once per move.
+  T.pTF = buildPTF();
   // Phase 2's states are (corner6 or edge6, slice order, parity); the slice set never leaves home.
   const p2fn = (table) => (i, m) => {
     const c = (i / 48) | 0;
@@ -413,6 +450,7 @@ export function solve(cube, nodeBudget, maxLen = 23) {
   const MERGE = T.merge;
   const PTS = T.pTS;
   const PFS = T.pFS;
+  const PTF = T.pTF;
   const PC = T.pC;
   const PE = T.pE;
   const HOME_SLICE_BASE = HOME_SET * N_SLICE_ORD;
@@ -502,9 +540,9 @@ export function solve(cube, nodeBudget, maxLen = 23) {
       }
       return;
     }
-    // dist1 short-circuit: max(pTS, pFS) > togo iff either table says so.
+    // dist1 short-circuit: max(pTS, pFS, pTF) > togo iff any table says so.
     const ss = (sl / N_SLICE_ORD) | 0;
-    if (PTS[tw * N_SLICE_SET + ss] > togo || PFS[fl * N_SLICE_SET + ss] > togo) return;
+    if (PTS[tw * N_SLICE_SET + ss] > togo || PFS[fl * N_SLICE_SET + ss] > togo || PTF[tw * N_FLIP + fl] > togo) return;
     const next = NEXT1[last];
     const tw18 = tw * 18;
     const fl18 = fl * 18;
